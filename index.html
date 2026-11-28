@@ -38,6 +38,7 @@ label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
 .chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:99px;font-size:14px;border:1px solid var(--line);background:var(--card)}
 .good{color:var(--navy)}.evil{color:var(--red)}
 .chip.good{background:var(--navy2);border-color:transparent}.chip.evil{background:var(--red2);border-color:transparent}
+.neutral{color:#8a6414}.chip.neutral{background:#f3e6c3;border-color:transparent}body.night .chip.neutral{background:#3a2f14}.rolecard.neutral{border-color:#a8873d}body.night .neutral{color:#d9b25c}
 .chip.dead{text-decoration:line-through;opacity:.6}
 .pick{display:flex;flex-wrap:wrap;gap:8px}
 .pick button{background:var(--card);color:var(--ink);border-color:var(--line);font-weight:500}
@@ -2411,7 +2412,7 @@ const ROLES = {
   bookkeeper:{ n: 'Book Keeper', team: 'good', g: 'first', d: 'ST points to two players; exactly one of them is evil.' },
   watcher:   { n: 'The Watcher', team: 'good', g: 'town', d: 'Receives one piece of information from the ST every night.' },
   alchemist: { n: 'Alchemist', team: 'good', g: 'town', d: 'Chooses 2 players nightly; ST nods if the Poisoner is there.' },
-  detective: { n: 'Detective', team: 'good', g: 'town', multi: 2, num: true, d: 'Investigates one player nightly (two Detectives investigate together). If they find Mafia, that Mafia dies next day.' },
+  detective: { n: 'Detective', team: 'good', g: 'town', d: 'Investigates 1 player nightly. If they find Mafia, that Mafia dies next day.' },
   craftsman: { n: 'Craftsman', team: 'good', g: 'town', d: 'Once per game during the day: ask the ST a Yes/No question.' },
   seeker:    { n: 'Seeker', team: 'good', g: 'town', d: 'Once per game at night: learns the identity of two players.' },
   sailor:    { n: 'Sailor', team: 'good', g: 'town', d: "Learns the number of evil players among last day's nominations." },
@@ -2427,9 +2428,22 @@ const ROLES = {
   bandit:    { n: 'Bandit', team: 'evil', g: 'evil', d: 'Once per game: steals a good role. Target becomes Drunk (loses power / gets fake info).' },
   bomber:    { n: 'Suicide Bomber', team: 'evil', g: 'evil', d: 'If publicly executed by the village, all but 4 players die immediately, leaving 2 good and 2 evil players for a tie breaker.' },
   mafia:     { n: 'Mafia', team: 'evil', g: 'evil', multi: 5, d: 'Must reach a consensus nightly to kill exactly 2 players.' },
+  godfather: { n: 'Godfather', team: 'evil', g: 'evil', d: 'Leads the Mafia and wakes with them to kill. Appears innocent to the Detective.' },
+  framer:    { n: 'Framer', team: 'evil', g: 'evil', d: 'Frames 1 player nightly. If the Detective investigates that player the same night, they appear to be Mafia.' },
+  silencer:  { n: 'Silencer', team: 'evil', g: 'evil', d: 'Silences 1 player nightly. That player cannot speak during the next day.' },
+  bodyguard: { n: 'Bodyguard', team: 'good', g: 'town', d: 'Guards 1 player nightly. If that player is attacked, the Bodyguard dies in their place.' },
+  vigilante: { n: 'Vigilante', team: 'good', g: 'town', d: 'Once per game at night: shoots a player of their choice.' },
+  mayor:     { n: 'Mayor', team: 'good', g: 'town', d: 'Can reveal themselves during the day. Once revealed, their vote counts double.' },
+  hunter:    { n: 'Hunter', team: 'good', g: 'town', d: 'When the Hunter dies, they immediately take one player down with them.' },
+  jester:    { n: 'Jester', team: 'neutral', g: 'neutral', d: 'Wins alone if the village executes them by vote. Act suspicious, but not too suspicious.' },
+  serialkiller: { n: 'Serial Killer', team: 'neutral', g: 'neutral', d: 'Kills 1 player nightly. Wins alone if they are one of the last two players alive.' },
 };
-const GROUPS = [['first', 'First night only'], ['town', 'Villager roles'], ['evil', 'Evil roles']];
-const NIGHT_ORDER = ['poseidon', 'bookkeeper', 'bandit', 'slut', 'poisoner', 'mafia', 'doctor', 'sniper', 'spy', 'detective', 'alchemist', 'seeker', 'sailor', 'watcher'];
+const TEAM = { good: 'Good', evil: 'Evil', neutral: 'Neutral' };
+const FAMILY = ['mafia', 'godfather', 'poisoner', 'framer', 'silencer'];
+const WIN = { good: 'Good', evil: 'Evil', jester: 'The Jester', serialkiller: 'The Serial Killer' };
+const GOAL = { good: 'GOOD TEAM · eliminate all Mafia & the Poisoner', evil: 'EVIL TEAM · outnumber the villagers', jester: 'NEUTRAL · get yourself executed by the village', serialkiller: 'NEUTRAL · be one of the last two alive' };
+const GROUPS = [['first', 'First night only'], ['town', 'Villager roles'], ['evil', 'Evil roles'], ['neutral', 'Neutral roles']];
+const NIGHT_ORDER = ['poseidon', 'bookkeeper', 'bandit', 'slut', 'poisoner', 'framer', 'mafia', 'silencer', 'serialkiller', 'vigilante', 'doctor', 'bodyguard', 'sniper', 'spy', 'detective', 'alchemist', 'seeker', 'sailor', 'watcher'];
 const teamOf = k => ROLES[k]?.team || 'good';
 
 /* ================= network (public MQTT relays, all used at once for redundancy) ================= */
@@ -2480,7 +2494,7 @@ function keepInputs(fn) {
   if (focus) { const e = document.getElementById(focus); if (e) { e.focus({ preventScroll: true }); try { sel && e.setSelectionRange(sel[0], sel[1]); } catch (x) {} } }
   window.scrollTo(0, y);
 }
-const roleGuide = keys => keys.map(k => `<div class="rl"><span class="chip ${ROLES[k].team}">${ROLES[k].team === 'evil' ? 'Evil' : 'Good'}</span><div><b>${esc(ROLES[k].n)}</b><div class="d">${esc(ROLES[k].d)}</div></div></div>`).join('');
+const roleGuide = keys => keys.map(k => `<div class="rl"><span class="chip ${ROLES[k].team}">${TEAM[ROLES[k].team]}</span><div><b>${esc(ROLES[k].n)}</b><div class="d">${esc(ROLES[k].d)}</div></div></div>`).join('');
 
 /* ================= HOME ================= */
 function home() {
@@ -2553,7 +2567,7 @@ function startGod(code, fresh) {
   function publicSnap() {
     const inPlay = S.phase === 'lobby' || S.phase === 'setup' ? [] : Object.keys(ROLES).filter(k => S.counts[k] > 0 || S.players.some(p => p.role === k || p.stolen === k));
     return { k: 'pub', v: S.v, now: Date.now(), code, phase: S.phase, night: S.night, day: S.day,
-      players: S.players.map(p => ({ id: p.id, name: p.name, alive: p.alive })),
+      players: S.players.map(p => ({ id: p.id, name: p.name, alive: p.alive, sil: (S.silenced || []).includes(p.id) || undefined, mayor: S.mayorRevealed === p.id || undefined })),
       inPlay, counts: S.cfg.showCounts ? Object.fromEntries(inPlay.map(k => [k, S.players.filter(p => p.role === k).length])) : null,
       timer: S.timer, ann: S.ann.slice(0, 12), nom: S.nom ? { by: S.nom.by, key: S.nom.key } : null,
       vote: S.vote && { c: S.vote.c, order: S.vote.order, idx: S.vote.idx, votes: S.vote.votes, mode: S.vote.mode, label: S.vote.label, done: S.vote.done, res: S.vote.res, key: S.vote.key, closed: !!S.vote.closed, nomBy: S.vote.nomBy || null },
@@ -2563,7 +2577,7 @@ function startGod(code, fresh) {
     let mates = [];
     if (p.role) {
       const r = p.role;
-      if (r === 'mafia' || r === 'poisoner') mates = S.players.filter(q => q.id !== p.id && (q.role === 'mafia' || q.role === 'poisoner'));
+      if (FAMILY.includes(r)) mates = S.players.filter(q => q.id !== p.id && FAMILY.includes(q.role));
       else if (['villager', 'sister', 'detective'].includes(r)) mates = S.players.filter(q => q.id !== p.id && q.role === r);
     }
     return { k: 'priv', v: S.v, id: p.id, name: p.name, role: p.role || null, ri: p.ri || null, stolen: p.stolen || null, alive: p.alive,
@@ -2620,12 +2634,12 @@ function startGod(code, fresh) {
     if (!S.counts.mafia) return toast('Add at least 1 Mafia');
     const sh = shuffle(list);
     S.players.forEach((p, i) => { p.role = sh[i].k; p.ri = sh[i].ri || null; p.alive = true; p.drunk = false; p.stolen = null; p.notes = []; });
-    Object.assign(S, { phase: 'roles', night: 0, day: 0, act: {}, step: 0, res: null, pending: [], prompts: [], timer: null, ann: [], vote: null, noms: {}, used: {}, winPending: null, winner: null, chats: [], poisoned: [], deal: (S.deal || 0) + 1 });
+    Object.assign(S, { mayorRevealed: null, silenced: [], phase: 'roles', night: 0, day: 0, act: {}, step: 0, res: null, pending: [], prompts: [], timer: null, ann: [], vote: null, noms: {}, used: {}, winPending: null, winner: null, chats: [], poisoned: [], deal: (S.deal || 0) + 1 });
     log('Roles dealt'); announce('Roles have been dealt. Check your role in private.'); tab = 'game'; commit();
   }
 
   /* ---- night ---- */
-  const holders = k => S.players.filter(p => p.role === k && p.alive);
+  const holders = k => S.players.filter(p => (p.role === k || (k === 'mafia' && p.role === 'godfather')) && p.alive);
   const mafiaAlive = () => holders('mafia').length;
   const blockedSet = () => new Set(S.act.slut?.t || []);
   const poisonSet = () => { const ps = holders('poisoner'); if (!ps.length || mafiaAlive() === 0) return new Set(); const ok = ps.some(p => !p.drunk && !blockedSet().has(p.id)); return new Set(ok ? (S.act.poisoner?.t || []) : []); };
@@ -2634,18 +2648,18 @@ function startGod(code, fresh) {
   function steps() {
     const out = [];
     for (const k of NIGHT_ORDER) {
-      if (!S.players.some(p => p.role === k)) continue;
+      if (!S.players.some(p => p.role === k || (k === 'mafia' && p.role === 'godfather'))) continue;
       if (ROLES[k].g === 'first' && S.night !== 1) continue;
       if (k === 'sailor' && S.night === 1) continue;
-      if ((k === 'bandit' || k === 'seeker') && S.used[k]) continue;
+      if ((k === 'bandit' || k === 'seeker' || k === 'vigilante') && S.used[k]) continue;
       out.push(k);
     }
     return out;
   }
   function stepSpec(k) {
     const killer = k === 'poisoner' && mafiaAlive() === 0;
-    const n = { bookkeeper: 2, bandit: 1, slut: 1, poisoner: 1, mafia: S.cfg.mk, doctor: holders('nurse').length ? 2 : 1, sniper: 1, spy: 1, detective: 1, alchemist: 2, seeker: 2 }[k] || 0;
-    const verb = { bookkeeper: 'Point to two players (exactly one evil)', bandit: 'Steal the role of', slut: 'Deactivate', poisoner: killer ? 'Kill (all Mafia are dead)' : 'Poison', mafia: 'Kill', doctor: 'Protect', sniper: 'Shoot at', spy: 'Learn the character of', detective: 'Investigate', alchemist: 'Check two players', seeker: 'Learn the identity of' }[k] || '';
+    const n = { bookkeeper: 2, bandit: 1, slut: 1, poisoner: 1, mafia: S.cfg.mk, doctor: holders('nurse').length ? 2 : 1, sniper: 1, spy: 1, detective: 1, alchemist: 2, seeker: 2, framer: 1, silencer: 1, serialkiller: 1, vigilante: 1, bodyguard: 1 }[k] || 0;
+    const verb = { bookkeeper: 'Point to two players (exactly one evil)', bandit: 'Steal the role of', slut: 'Deactivate', poisoner: killer ? 'Kill (all Mafia are dead)' : 'Poison', mafia: 'Kill', doctor: 'Protect', sniper: 'Shoot at', spy: 'Learn the character of', detective: 'Investigate', alchemist: 'Check two players', seeker: 'Learn the identity of', framer: 'Frame', silencer: 'Silence', serialkiller: 'Kill', vigilante: 'Shoot (optional, once per game)', bodyguard: 'Guard' }[k] || '';
     return { n, verb, killer };
   }
   function helper(k) {
@@ -2657,7 +2671,8 @@ function startGod(code, fresh) {
     if (k === 'bandit' && t[0]) r.push(teamOf(P(t[0]).role) === 'good' ? nm(t[0]) + ' (' + label(P(t[0])) + ') becomes Drunk; Bandit gains ' + ROLES[P(t[0]).role].n + '.' : 'That player is not good.');
     if (k === 'doctor' && t.some(id => hs.some(h => h.id === id))) r.push('⚠ The Doctor cannot protect themselves.');
     if (k === 'spy' && t[0]) r.push(nm(t[0]) + ' is ' + label(P(t[0])) + '.');
-    if (k === 'detective' && t[0]) r.push(P(t[0]).role === 'mafia' ? '✓ ' + nm(t[0]) + ' IS Mafia — dies at the day reveal.' : nm(t[0]) + ' is not Mafia.');
+    if (k === 'detective' && t[0]) { const fr = framedNow().has(t[0]), gf = P(t[0]).role === 'godfather'; r.push(looksMafia(t[0]) ? '✓ ' + nm(t[0]) + ' appears to be Mafia' + (fr && P(t[0]).role !== 'mafia' ? ' (framed!)' : '') + ' — dies at the day reveal.' : nm(t[0]) + ' is not Mafia' + (gf ? ' (Godfather hides)' : '') + '.'); }
+    if (k === 'bodyguard' && t.some(id => hs.some(h => h.id === id))) r.push('⚠ The Bodyguard cannot guard themselves.');
     if (k === 'alchemist' && t.length) r.push(t.some(id => P(id).role === 'poisoner') ? '✓ Poisoner is among them — nod.' : 'Poisoner is not there — no nod.');
     if (k === 'seeker' && t.length) r.push(t.map(id => nm(id) + ' = ' + label(P(id))).join('; '));
     if (k === 'sniper' && t[0]) { const g = S.act.sniper?.g; r.push(!g ? 'Pick the role the Sniper names.' : P(t[0]).role === g ? '✓ Correct — ' + nm(t[0]) + ' is shot.' : '✗ Wrong — the Sniper dies.'); }
@@ -2666,6 +2681,8 @@ function startGod(code, fresh) {
     if (k === 'mafia' && t.length && t.length < S.cfg.mk) r.push('Mafia must pick exactly ' + S.cfg.mk + '.');
     return r;
   }
+  const framedNow = () => new Set(effective('framer') ? (S.act.framer?.t || []) : []);
+  const looksMafia = id => P(id).role === 'mafia' || framedNow().has(id);
   function resolve() {
     const A = S.act, D = [], notes = [], add = (id, why) => { if (id && !D.some(d => d.id === id) && P(id)?.alive) D.push({ id, why, on: true }); };
     const prot = new Set(effective('doctor') ? (A.doctor?.t || []).filter(id => !holders('doctor').some(h => h.id === id)) : []);
@@ -2674,24 +2691,29 @@ function startGod(code, fresh) {
     if (stepSpec('poisoner').killer && effective('poisoner')) (A.poisoner?.t || []).forEach(id => atk.push([id, 'Killed by the Poisoner']));
     const sn = A.sniper; const sh = holders('sniper')[0];
     if (sh && sn?.t?.[0] && sn.g) { if (!effective('sniper')) notes.push('Sniper was impaired — shot fails.'); else if (P(sn.t[0]).role === sn.g) atk.push([sn.t[0], 'Shot by the Sniper']); else add(sh.id, 'Sniper named the wrong role'); }
+    if (holders('serialkiller').length && A.serialkiller?.t?.[0]) { if (effective('serialkiller')) atk.push([A.serialkiller.t[0], 'Killed by the Serial Killer']); else notes.push('Serial Killer was impaired — no kill.'); }
+    if (holders('vigilante').length && A.vigilante?.t?.[0]) { if (effective('vigilante')) atk.push([A.vigilante.t[0], 'Shot by the Vigilante']); else notes.push('Vigilante was impaired — shot fails.'); }
     const hit = new Set(atk.map(a => a[0]));
-    for (const [id, why] of atk) { if (prot.has(id)) notes.push(nm(id) + ' was attacked but saved by the Doctor.'); else add(id, why); }
+    const bg = holders('bodyguard')[0], guard = bg && effective('bodyguard') ? A.bodyguard?.t?.[0] : null;
+    for (const [id, why] of atk) { if (prot.has(id)) notes.push(nm(id) + ' was attacked but saved by the Doctor.'); else if (id === guard && id !== bg.id) { notes.push(nm(id) + ' was attacked; the Bodyguard died in their place.'); add(bg.id, 'Died guarding ' + nm(id)); } else add(id, why); }
+    if (holders('silencer').length && A.silencer?.t?.[0]) { if (effective('silencer')) S.res_sil = A.silencer.t[0]; else notes.push('Silencer was impaired — no one is silenced.'); }
     const sl = holders('slut')[0]; if (sl && A.slut?.t?.[0] && hit.has(A.slut.t[0])) add(sl.id, 'Slut visited an attacked player');
-    if (effective('detective') && A.detective?.t?.[0] && P(A.detective.t[0]).role === 'mafia') add(A.detective.t[0], 'Caught by the Detectives');
+    if (effective('detective') && A.detective?.t?.[0] && looksMafia(A.detective.t[0])) add(A.detective.t[0], P(A.detective.t[0]).role === 'mafia' ? 'Caught by the Detective' : 'Framed, caught by the Detective');
     if (A.bandit?.t?.[0]) notes.push(effective('bandit') ? 'Bandit steals from ' + nm(A.bandit.t[0]) + '.' : 'Bandit was impaired — steal fails.');
     for (const k of ['watcher', 'poseidon', 'bookkeeper', 'sailor']) if (A[k]?.note) notes.push(ROLES[k].n + ': ' + A[k].note);
     return { deaths: D, notes };
   }
   function startNight() {
-    S.night++; S.phase = 'night'; S.act = {}; S.step = 0; S.res = null; S.timer = null; S.vote = null; S.nom = null; S.poisoned = [];
+    S.night++; S.phase = 'night'; S.act = {}; S.step = 0; S.res = null; S.timer = null; S.vote = null; S.nom = null; S.poisoned = []; S.silenced = [];
     log('Night ' + S.night + ' begins'); announce('Night ' + S.night + ' falls. Everyone close your eyes.'); commit();
   }
   function finishNight() {
-    const r = resolve(); S.res = r;
+    S.res_sil = null; const r = resolve(); S.res = r; S.res.sil = S.res_sil; delete S.res_sil;
     const lines = steps().map(k => { const a = S.act[k]; return ROLES[k].n + ': ' + (a?.t?.length ? a.t.map(nm).join(', ') : '—') + (a?.g ? ' (named ' + ROLES[a.g].n + ')' : '') + (a?.note ? ' — ' + a.note : ''); });
     log('Night actions: ' + lines.join(' · '));
     if (S.act.bandit?.t?.[0] && effective('bandit')) S.res.bandit = S.act.bandit.t[0];
     S.poisoned = [...poisonSet()];
+    if (S.res.sil) S.res.notes.push(nm(S.res.sil) + ' will be silenced today.');
     S.phase = 'dawn'; announce('Wake up! The night is over. Waiting for God to reveal what happened.'); commit();
   }
   /* ---- deaths & reveals ---- */
@@ -2704,6 +2726,7 @@ function startGod(code, fresh) {
       if (p.role === 'sister') S.players.filter(o => o.role === 'sister' && o.alive && o.id !== id).forEach(o => q.push({ id: o.id, why: 'Sister died', c: 'chain' }));
       if (p.role === 'doctor' && !holders('doctor').length) { const n = holders('nurse')[0]; if (n) { n.role = 'doctor'; notify(n, 'role', 'The Doctor has died. You are now The Doctor.'); log(n.name + ' (Nurse) became The Doctor'); } }
       if (p.role === 'poisoner' && mafiaAlive()) S.prompts.push({ t: 'inherit', id: rid(6) });
+      if (p.role === 'hunter') S.prompts.push({ t: 'hunter', id: rid(6), who: p.id });
     }
     return died;
   }
@@ -2711,9 +2734,14 @@ function startGod(code, fresh) {
     const ds = (S.res?.deaths || []).filter(d => d.on);
     if (S.res?.bandit) { const t = P(S.res.bandit), b = holders('bandit')[0]; if (t && b && teamOf(t.role) === 'good') { t.drunk = true; b.stolen = t.role; notify(b, 'role', 'You stole the ' + ROLES[t.role].n + ' role. You now hold its power.'); log('Bandit ' + b.name + ' stole ' + ROLES[t.role].n + ' from ' + t.name + ' (now Drunk)'); } S.used.bandit = true; }
     if (S.act.seeker?.t?.length) S.used.seeker = true;
+    if (S.act.vigilante?.t?.length) S.used.vigilante = true;
+    const sil = S.res?.sil;
     const died = kill(ds.map(d => ({ id: d.id, why: d.why })), 'night');
     S.day = S.night; S.phase = 'day'; S.res = null; S.vote = null; S.nom = null; S.noms[S.day] = [];
+    S.silenced = sil && P(sil)?.alive ? [sil] : [];
+    if (S.silenced.length) { notify(P(sil), 'role', 'You have been silenced. You cannot speak today (you can still vote).'); }
     announce(died.length ? 'Day ' + S.day + ': ' + died.map(p => p.name).join(', ') + (died.length > 1 ? ' have' : ' has') + ' died.' : 'Day ' + S.day + ': Nobody died last night.');
+    if (S.silenced.length) announce(nm(S.silenced[0]) + ' has been silenced and cannot speak today.');
     checkWin(); commit(); buzz(60);
   }
   function revealPending() {
@@ -2722,16 +2750,17 @@ function startGod(code, fresh) {
     for (const it of items) died.push(...kill([{ id: it.id, why: it.why }], it.ctx));
     if (died.length) announce(died.map(p => p.name).join(', ') + (died.length > 1 ? ' have' : ' has') + ' died.');
     const bomb = items.find(it => it.ctx === 'vote' && P(it.id)?.role === 'bomber' && !impairedDay(P(it.id)));
+    const jest = items.find(it => it.ctx === 'vote' && P(it.id)?.role === 'jester');
     if (bomb) { S.prompts.push({ t: 'bomb', id: rid(6), keep: suggestKeep() }); announce('💥 The executed player was the Suicide Bomber!'); }
-    checkWin(); commit();
+    checkWin(); if (jest && !S.winner) { S.winPending = 'jester'; log('The Jester was executed — Jester wins (awaiting reveal)'); } commit();
   }
   const impairedDay = p => p.drunk || (S.poisoned || []).includes(p.id);
   function suggestKeep() { const a = shuffle(alive()); return [...a.filter(p => teamOf(p.role) === 'good').slice(0, 2), ...a.filter(p => teamOf(p.role) === 'evil').slice(0, 2)].map(p => p.id); }
   function checkWin() {
     const al = alive(), ev = al.filter(p => teamOf(p.role) === 'evil').length, gd = al.length - ev;
-    const killers = al.filter(p => p.role === 'mafia' || p.role === 'poisoner').length;
+    const killers = al.filter(p => ['mafia', 'godfather', 'poisoner'].includes(p.role)).length, sk = al.some(p => p.role === 'serialkiller');
     let w = null;
-    if (killers === 0) w = 'good'; else if (ev >= gd) w = 'evil';
+    if (sk && al.length <= 2) w = 'serialkiller'; else if (killers === 0 && !sk) w = 'good'; else if (!sk && ev >= gd) w = 'evil';
     if (w && !S.winner) { S.winPending = w; log('Win condition met: ' + (w === 'good' ? 'Good' : 'Evil') + ' wins (awaiting reveal)'); }
     else if (!w) S.winPending = null;
   }
@@ -2758,7 +2787,7 @@ function startGod(code, fresh) {
   }
   function finishVote() {
     const V = S.vote, tally = {}; V.c.forEach(c => tally[c] = 0);
-    Object.values(V.votes).forEach(t => { if (t !== 'skip') tally[t]++; });
+    Object.entries(V.votes).forEach(([v, t]) => { if (t !== 'skip') tally[t] += S.mayorRevealed === v ? 2 : 1; });
     const max = Math.max(0, ...Object.values(tally)); const top = V.c.filter(c => tally[c] === max);
     V.done = true; V.res = { tally, top: max ? top : [], max };
     log('Votes: ' + V.c.map(c => nm(c) + ' ' + tally[c]).join(', '));
@@ -2788,9 +2817,10 @@ function startGod(code, fresh) {
 
   function alerts() {
     let h = '';
-    if (S.winPending && !S.winner) h += `<div class="banner warn"><b>${S.winPending === 'good' ? 'Good' : 'Evil'} has met their win condition.</b><div class="row" style="margin-top:8px"><button class="red" data-a="revealWin">Reveal the winner</button><button class="ghost" data-a="ignoreWin">Keep playing</button></div></div>`;
+    if (S.winPending && !S.winner) h += `<div class="banner warn"><b>${WIN[S.winPending]} has met their win condition.</b><div class="row" style="margin-top:8px"><button class="red" data-a="revealWin">Reveal the winner</button><button class="ghost" data-a="ignoreWin">Keep playing</button></div></div>`;
     for (const pr of S.prompts) {
       if (pr.t === 'inherit') { const ms = holders('mafia'); h += `<div class="banner warn"><b>The Poisoner died.</b> Ask them to pick a Mafia to inherit the Poisoner role:<div class="pick" style="margin-top:8px">${ms.map(m => `<button data-inherit="${m.id}" data-pr="${pr.id}">${esc(m.name)}</button>`).join('')}<button class="ghost" data-dismiss="${pr.id}">Skip</button></div></div>`; }
+      if (pr.t === 'hunter') { h += `<div class="banner warn"><b>The Hunter (${esc(nm(pr.who))}) has died.</b> Ask who they take down with them:<div class="pick" style="margin-top:8px">${alive().map(p => `<button data-hunt="${p.id}" data-pr="${pr.id}">${esc(p.name)}</button>`).join('')}<button class="ghost" data-dismiss="${pr.id}">Nobody</button></div></div>`; }
       if (pr.t === 'bomb') { h += `<div class="banner warn"><b>Suicide Bomber blast.</b> Keep 4 survivors (2 good, 2 evil). Everyone else dies.${pickHTML(alive().map(p => p.id), pr.keep, 4, 'data-keep')}<div class="small mute" style="margin:6px 0">${pr.keep.map(id => esc(nm(id)) + ' (' + (teamOf(P(id).role) === 'evil' ? 'evil' : 'good') + ')').join(', ')}</div><div class="row"><button class="red" data-bomb="${pr.id}">Detonate & reveal</button><button class="ghost" data-dismiss="${pr.id}">Cancel blast</button></div></div>`; }
     }
     if (S.pending.length) h += `<div class="banner info"><b>Waiting to reveal:</b> ${S.pending.map(d => esc(nm(d.id)) + ' <span class="small mute">(' + esc(d.why) + ')</span>').join(', ')}<div class="row" style="margin-top:8px"><button class="navy" data-a="revealPending">Reveal to everyone</button><button class="ghost" data-a="clearPending">Cancel</button></div></div>`;
@@ -2805,7 +2835,7 @@ function startGod(code, fresh) {
   }
   function gameTab() {
     let h = alerts();
-    if (S.winner) return h + `<div class="card center"><h2 class="${S.winner === 'good' ? 'good' : 'evil'}">${S.winner === 'good' ? 'Good' : 'Evil'} wins</h2><p class="mute">Revealed to all players.</p><button class="big" data-a="again">New game, same players</button></div>`;
+    if (S.winner) return h + `<div class="card center"><h2 class="${S.winner === 'good' ? 'good' : 'evil'}">${WIN[S.winner]} wins</h2><p class="mute">Revealed to all players.</p><button class="big" data-a="again">New game, same players</button></div>`;
     if (S.phase === 'lobby' || S.phase === 'setup') {
       const url = location.origin + location.pathname + '?r=' + code;
       return h + `<div class="card center"><div class="step">ROOM CODE</div><div class="big-code">${esc(code)}</div><div class="qr" id="qr"></div>
@@ -2818,7 +2848,7 @@ function startGod(code, fresh) {
       const st = steps(); if (S.step > st.length) S.step = st.length;
       if (S.step === st.length) return h + `<div class="card"><div class="step">NIGHT ${S.night} · ALL ROLES DONE</div><h2 style="margin:6px 0">Ready to wake the village?</h2><p class="mute small">This computes the result. Players will only learn deaths when you tap Reveal.</p><button class="big navy" data-a="finish">Wake everyone up</button><div style="height:8px"></div><button class="ghost" data-a="prev">← Back</button></div>` + nightSummary();
       const k = st[S.step], R = ROLES[k], spec = stepSpec(k), hs = holders(k), rec = S.act[k] || { t: [] }, al = alive().map(p => p.id);
-      return h + `<div class="card"><div class="row sp"><span class="step">NIGHT ${S.night} · STEP ${S.step + 1} OF ${st.length}</span><span class="chip ${R.team}">${R.team === 'evil' ? 'Evil' : 'Good'}</span></div>
+      return h + `<div class="card"><div class="row sp"><span class="step">NIGHT ${S.night} · STEP ${S.step + 1} OF ${st.length}</span><span class="chip ${R.team}">${TEAM[R.team]}</span></div>
         <h2 style="margin:8px 0 4px">Wake ${esc(R.n)}${k === 'mafia' ? ' (all)' : ''}</h2>
         <p class="small">${hs.length ? hs.map(p => '<b>' + esc(p.name) + '</b>').join(', ') : '<span class="evil">No one alive holds this role — pause briefly so no one can tell.</span>'}</p>
         <p class="mute small">${esc(R.d)}</p>
@@ -2879,6 +2909,8 @@ function startGod(code, fresh) {
       <div class="row" style="margin-top:8px"><button class="ghost" data-a="mafiaLeft">Reveal Mafia left</button><button class="ghost" data-a="evilLeft">Reveal evil left</button></div>
       <label for="annT">Announcement to all phones</label><div class="row"><input id="annT" class="grow" style="width:auto" placeholder="Type a message"><button data-a="ann">Send</button></div>
       ${holders('whistle').length ? `<hr><b>Whistle Blower</b> <span class="small mute">(${esc(holders('whistle').map(p => p.name).join(', '))})</span>${impairedDay(holders('whistle')[0]) ? '<div class="small evil">⚠ Drunk/poisoned — power fails.</div>' : ''}<div class="row" style="margin-top:6px"><select id="wbT" class="grow" style="width:auto"><option value="">Choose a target…</option>${al.filter(p => p.role !== 'whistle').map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><button class="red" data-a="whistle">Execute</button></div>` : ''}
+      ${holders('mayor').length && !S.mayorRevealed ? `<hr><b>Mayor</b> <span class="small mute">(${esc(holders('mayor')[0].name)})</span> <button class="sm ghost" data-a="mayor">Mayor reveals</button>` : S.mayorRevealed ? `<hr><b>Mayor</b> <span class="small mute">${esc(nm(S.mayorRevealed))} revealed · vote counts double</span>` : ''}
+      ${S.silenced && S.silenced.length ? `<hr><b>Silenced today:</b> ${S.silenced.map(nm).map(esc).join(', ')}` : ''}
       ${S.players.some(p => p.role === 'craftsman') ? `<hr><b>Craftsman</b> <span class="small mute">${S.used.craftsman ? 'question used' : 'question available'}</span> ${S.used.craftsman ? '' : '<button class="sm ghost" data-a="craft">Mark used</button>'}` : ''}
       </div>`;
     return h;
@@ -2920,9 +2952,9 @@ function startGod(code, fresh) {
   }
   function setupTab() {
     if (!['lobby', 'setup', 'roles'].includes(S.phase) && !S.winner) return `<div class="card"><h2>Change roles mid-game</h2><p class="small mute">Give any player a new role. Players' “Roles in play” list, teammates and your night steps update to match.</p><ul class="list">${S.players.map(p => `<li class="${p.alive ? '' : 'dead'}"><span class="grow nm">${esc(p.name)}</span><span class="chip ${teamOf(p.role)}">${esc(label(p))}</span><button class="sm navy" data-rd="${p.id}">Change</button></li>`).join('')}</ul></div><div class="card"><button class="ghost" data-a="endGame">End this game & return to setup</button></div>`;
-    const tot = totalRoles(), n = S.players.length, ev = Object.keys(ROLES).filter(k => ROLES[k].team === 'evil').reduce((a, k) => a + (S.counts[k] || 0), 0);
+    const tot = totalRoles(), n = S.players.length, ev = Object.keys(ROLES).filter(k => ROLES[k].team === 'evil').reduce((a, k) => a + (S.counts[k] || 0), 0), nu = Object.keys(ROLES).filter(k => ROLES[k].team === 'neutral').reduce((a, k) => a + (S.counts[k] || 0), 0);
     const ctl = k => { const R = ROLES[k], c = S.counts[k] || 0; return R.multi ? `<div class="cnt"><button class="ghost" data-cnt="${k}" data-d="-1">−</button><b>${c}</b><button class="ghost" data-cnt="${k}" data-d="1">+</button></div>` : `<input type="checkbox" style="width:24px;min-height:24px" data-tog="${k}" ${c ? 'checked' : ''}>`; };
-    return `<div class="card"><h2>Choose roles</h2><p class="small">Players <b>${n}</b> · Roles <b class="${tot === n ? 'good' : 'evil'}">${tot}</b> · Good ${tot - ev} · Evil ${ev}</p>
+    return `<div class="card"><h2>Choose roles</h2><p class="small">Players <b>${n}</b> · Roles <b class="${tot === n ? 'good' : 'evil'}">${tot}</b> · Good ${tot - ev - nu} · Evil ${ev}${nu ? ' · Neutral ' + nu : ''}</p>
       <div class="row"><button class="ghost" data-a="autofill">Fill the rest with Villagers</button></div></div>
       ${GROUPS.map(([g, t]) => `<div class="card"><h3>${t}</h3>${Object.keys(ROLES).filter(k => ROLES[k].g === g).map(k => `<div class="rl"><div class="grow"><b class="${ROLES[k].team}">${esc(ROLES[k].n)}${ROLES[k].pair ? ' (pair · 2 players)' : ''}</b><div class="d">${esc(ROLES[k].d)}</div></div>${ctl(k)}</div>`).join('')}</div>`).join('')}
       <div class="card"><h3>Game settings</h3>
@@ -2959,6 +2991,7 @@ function startGod(code, fresh) {
     q('[data-tog]', e => { S.counts[e.dataset.tog] = e.checked ? 1 : 0; S.phase = S.phase === 'roles' ? 'roles' : 'setup'; commit(); });
     q('[data-cnt]', e => { const k = e.dataset.cnt; S.counts[k] = Math.max(k === 'mafia' ? 1 : 0, Math.min(ROLES[k].multi, (S.counts[k] || 0) + +e.dataset.d)); commit(); });
     q('[data-inherit]', e => { const p = P(e.dataset.inherit); p.role = 'poisoner'; notify(p, 'role', 'The Poisoner died and chose you. You are now the Poisoner.'); log(p.name + ' inherited the Poisoner role'); S.prompts = S.prompts.filter(x => x.id !== e.dataset.pr); checkWin(); commit(); });
+    q('[data-hunt]', e => { S.prompts = S.prompts.filter(x => x.id !== e.dataset.pr); const d = kill([{ id: e.dataset.hunt, why: 'Shot by the Hunter' }], 'chain'); if (d.length) announce('The Hunter took ' + d.map(p => p.name).join(', ') + ' down with them.'); checkWin(); commit(); });
     q('[data-dismiss]', e => { S.prompts = S.prompts.filter(x => x.id !== e.dataset.dismiss); commit(); });
     q('[data-keep]', e => { const pr = S.prompts.find(x => x.t === 'bomb'); const id = e.dataset.keep; if (pr.keep.includes(id)) pr.keep = pr.keep.filter(x => x !== id); else { pr.keep.push(id); if (pr.keep.length > 4) pr.keep.shift(); } commit(); });
     q('[data-bomb]', e => { const pr = S.prompts.find(x => x.id === e.dataset.bomb); S.prompts = S.prompts.filter(x => x !== pr); const died = kill(alive().filter(p => !pr.keep.includes(p.id)).map(p => ({ id: p.id, why: 'Suicide Bomber blast' })), 'blast'); announce('💥 The blast killed ' + (died.map(p => p.name).join(', ') || 'no one') + '.'); checkWin(); commit(); });
@@ -2990,7 +3023,7 @@ function startGod(code, fresh) {
       case 'revealNight': revealNight(); break;
       case 'revealPending': revealPending(); break;
       case 'clearPending': S.pending = []; commit(); break;
-      case 'revealWin': S.winner = S.winPending; S.winPending = null; S.phase = 'over'; S.timer = null; S.vote = null; log((S.winner === 'good' ? 'Good' : 'Evil') + ' wins — revealed'); commit(); break;
+      case 'revealWin': S.winner = S.winPending; S.winPending = null; S.phase = 'over'; S.timer = null; S.vote = null; log(WIN[S.winner] + ' wins — revealed'); commit(); break;
       case 'ignoreWin': S.winPending = null; commit(); break;
       case 'again': S.phase = 'setup'; S.winner = null; S.players.forEach(p => { p.role = null; p.alive = true; p.notes = []; p.drunk = false; p.stolen = null; }); S.ann = []; tab = 'setup'; commit(); break;
       case 'endGame': S.phase = 'setup'; S.winner = null; S.winPending = null; S.vote = null; S.timer = null; S.pending = []; S.prompts = []; S.players.forEach(p => { p.role = null; p.alive = true; p.notes = []; p.drunk = false; p.stolen = null; }); S.ann = []; announce('God ended the game.'); tab = 'setup'; commit(); break;
@@ -3016,6 +3049,7 @@ function startGod(code, fresh) {
       case 'whistle': { const t = P($('#wbT').value), w = holders('whistle')[0]; if (!t || !w) return toast('Choose a target'); if (impairedDay(w)) { log('Whistle Blower power failed (impaired) on ' + t.name); toast('Impaired — nothing happens'); return; } const evil = teamOf(t.role) === 'evil'; S.pending.push(evil ? { id: t.id, why: 'Whistle Blower exposed them', ctx: 'god' } : { id: w.id, why: 'Whistle Blower accused a good player', ctx: 'god' }); log('Whistle Blower ' + w.name + ' accused ' + t.name + (evil ? ' (evil)' : ' (good)')); announce('The Whistle Blower has accused ' + t.name + '!'); commit(); break; }
       case 'xfer': S.xfer = Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join(''); log('Handover code created'); commit(); break;
       case 'xferCancel': net.clear(T.xfer(S.xfer)); S.xfer = null; commit(); break;
+      case 'mayor': { const m = holders('mayor')[0]; if (!m) return; S.mayorRevealed = m.id; announce(m.name + ' is the Mayor! Their vote now counts double.'); log(m.name + ' revealed as Mayor'); commit(); break; }
       case 'craft': S.used.craftsman = true; commit(); break;
     }
   }
@@ -3069,7 +3103,7 @@ function startPlayer(code, name) {
     else h += mainView();
     h += '</div>';
     if (queue.length) { const n = queue[0]; h += `<div class="ov"><div class="box"><h2>${n.kind === 'death' ? 'You have died' : 'A message from God'}</h2><p style="font-size:19px">${esc(n.text)}</p>${n.kind === 'death' ? '<p class="small" style="opacity:.75">Stay quiet — the dead tell no tales. You can keep watching the game.</p>' : ''}<button class="big" id="ack">OK</button></div></div>`; }
-    else if (pub.winner && winSeen !== pub.winner + me?.deal) { const myTeam = me?.role ? teamOf(me.role) : null; h += `<div class="ov"><div class="box"><div class="step" style="color:#cfc4b2">THE DEVIL'S HOUR IS OVER</div><h2>${pub.winner === 'good' ? 'Good wins' : 'Evil wins'}</h2>${myTeam ? `<p style="font-size:22px">${myTeam === pub.winner ? 'You won.' : 'You lost.'}</p>` : ''}<button class="big" id="winOk">Close</button></div></div>`; }
+    else if (pub.winner && winSeen !== pub.winner + me?.deal) { const won = me?.role ? (pub.winner === 'good' || pub.winner === 'evil' ? teamOf(me.role) === pub.winner : me.role === pub.winner) : null; h += `<div class="ov"><div class="box"><div class="step" style="color:#cfc4b2">THE DEVIL'S HOUR IS OVER</div><h2>${esc(WIN[pub.winner] || pub.winner)} wins</h2>${won !== null ? `<p style="font-size:22px">${won ? 'You won.' : 'You lost.'}</p>` : ''}<button class="big" id="winOk">Close</button></div></div>`; }
     app.innerHTML = h;
     bindP(); tick();
   }
@@ -3078,7 +3112,7 @@ function startPlayer(code, name) {
     const R = ROLES[me.role], team = teamOf(me.role);
     if (!revealedOnce()) return `<div class="card center"><h2>Your role is ready</h2><p class="mute">Make sure nobody can see your screen.</p><button class="big red" id="first">Reveal my role</button></div>`;
     if (!showRole) return `<div class="card"><div class="row sp"><div><div class="step">YOUR ROLE IS HIDDEN</div><div class="small mute">Tap to peek — it hides again by itself.</div></div><button class="navy" id="show">Show my role</button></div></div>`;
-    return `<div class="rolecard ${team}" style="margin:12px 0"><div class="step ${team}">${team === 'evil' ? 'EVIL TEAM · outnumber the villagers' : 'GOOD TEAM · eliminate all Mafia & the Poisoner'}</div><div class="rn ${team}">${esc(roleName())}</div>
+    return `<div class="rolecard ${team}" style="margin:12px 0"><div class="step ${team}">${team === 'neutral' ? GOAL[me.role] : GOAL[team]}</div><div class="rn ${team}">${esc(roleName())}</div>
       ${me.stolen ? `<p><b>Stolen power:</b> ${esc(ROLES[me.stolen].n)} — ${esc(ROLES[me.stolen].d)}</p>` : ''}<p>${esc(R.d)}</p>
       ${me.mates?.length ? `<hr><div class="small"><b>You know:</b> ${me.mates.map(m => esc(m.name) + ' (' + esc(m.role) + ')' + (m.alive ? '' : ' †')).join(', ')}</div>` : ''}
       <div style="height:10px"></div><button class="ghost" id="hide">Hide role <span id="hcount"></span></button></div>`;
@@ -3124,7 +3158,7 @@ function startPlayer(code, name) {
     return h + '</div>';
   }
   function peopleCard() {
-    return `<div class="card"><h3>Players</h3><ul class="list">${pub.players.map(p => `<li class="${p.alive ? '' : 'dead'}"><span class="grow nm">${esc(p.name)}${p.id === pid ? ' <span class="mute small">(you)</span>' : ''}</span><span class="small">${p.alive ? 'Alive' : 'Dead'}</span></li>`).join('')}</ul></div>`;
+    return `<div class="card"><h3>Players</h3><ul class="list">${pub.players.map(p => `<li class="${p.alive ? '' : 'dead'}"><span class="grow nm">${esc(p.name)}${p.id === pid ? ' <span class="mute small">(you)</span>' : ''}</span><span class="small">${p.mayor ? '<b>Mayor</b> · ' : ''}${p.sil && p.alive ? '<span class="evil">Silenced</span> · ' : ''}${p.alive ? 'Alive' : 'Dead'}</span></li>`).join('')}</ul></div>`;
   }
   function tick() {
     const t = pub?.timer; if (!t) return;
