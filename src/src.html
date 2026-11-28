@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f4ecdc">
+<title>The Devil's Hour</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=EB+Garamond:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: candle-lit storyteller's grimoire; IDEA: the printed role card brought to life;
+   COLOUR: parchment, navy (good), crimson (evil), ink; night flips to deep ink;
+   TYPE: Cinzel display + EB Garamond body; LAYOUT: single phone column, God gets tabs. */
+:root{--bg:#f4ecdc;--card:#fbf6ea;--ink:#1d1a17;--mute:#6b6258;--line:#d9ccb2;--navy:#163a78;--navy2:#e3e9f5;--red:#a3151b;--red2:#f7e1df;--gold:#a8873d;--ok:#2d6a3e}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 "EB Garamond",Georgia,serif;-webkit-tap-highlight-color:transparent}
+body{min-height:100vh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow-x:clip}
+body.night{--bg:#0e0d12;--card:#18161e;--ink:#e9e2d4;--mute:#968c80;--line:#2e2a36;--navy2:#1c2538;--red2:#3a1517}
+h1,h2,h3,.cz{font-family:Cinzel,serif;letter-spacing:.02em;margin:0;line-height:1.1}
+h1{font-size:clamp(30px,8vw,44px);font-weight:800;text-align:center}
+h2{font-size:22px}h3{font-size:17px}
+.wrap{max-width:720px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+.mute{color:var(--mute)}.small{font-size:14px}.center{text-align:center}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}
+.sp{justify-content:space-between}
+button,.btn{font:600 16px "EB Garamond",serif;border:1px solid var(--ink);background:var(--ink);color:var(--bg);padding:11px 16px;border-radius:10px;min-height:44px;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+button.red{background:var(--red);border-color:var(--red);color:#fff}
+button.navy{background:var(--navy);border-color:var(--navy);color:#fff}
+button.big{width:100%;font-size:19px;padding:14px;font-family:Cinzel,serif}
+button.sm{min-height:34px;padding:5px 10px;font-size:14px}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+input,select,textarea{font:16px "EB Garamond",serif;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);min-height:44px;width:100%}
+input.code{font:800 28px Cinzel,serif;text-align:center;letter-spacing:.3em;text-transform:uppercase}
+label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:99px;font-size:14px;border:1px solid var(--line);background:var(--card)}
+.good{color:var(--navy)}.evil{color:var(--red)}
+.chip.good{background:var(--navy2);border-color:transparent}.chip.evil{background:var(--red2);border-color:transparent}
+.chip.dead{text-decoration:line-through;opacity:.6}
+.pick{display:flex;flex-wrap:wrap;gap:8px}
+.pick button{background:var(--card);color:var(--ink);border-color:var(--line);font-weight:500}
+.pick button.on{background:var(--gold);border-color:var(--gold);color:#fff}
+.tabs{position:sticky;top:0;z-index:5;display:flex;background:var(--bg);border-bottom:1px solid var(--line)}
+.tabs button{flex:1;background:none;color:var(--mute);border:0;border-bottom:3px solid transparent;border-radius:0;font-family:Cinzel,serif;font-size:14px}
+.tabs button.on{color:var(--ink);border-color:var(--red)}
+.hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.hdr .cz{font-size:18px;font-weight:800}
+.dot{width:9px;height:9px;border-radius:50%;background:#bbb;display:inline-block}.dot.on{background:var(--ok)}
+.rolecard{border:2px solid var(--line);border-radius:16px;padding:22px 18px;text-align:center;background:var(--card)}
+.rolecard.good{border-color:var(--navy)}.rolecard.evil{border-color:var(--red)}
+.rolecard .rn{font:800 32px Cinzel,serif;margin:6px 0}
+.timer{font:800 clamp(44px,14vw,72px) Cinzel,serif;text-align:center;font-variant-numeric:tabular-nums}
+.timer.low{color:var(--red)}
+.list{list-style:none;margin:0;padding:0}
+.list li{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.list li:last-child{border:0}
+.dead{opacity:.55}
+.dead .nm{text-decoration:line-through}
+.voter.cur{background:var(--navy2);border-radius:8px;padding-inline:8px}
+.ov{position:fixed;inset:0;z-index:50;background:rgba(10,8,12,.92);color:#f2ead9;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}
+.ov .box{max-width:420px;width:100%}
+.ov h2{font-size:34px;margin-bottom:12px}
+.ov button{background:#f2ead9;color:#111;border-color:#f2ead9}
+.banner{border-radius:12px;padding:12px 14px;margin:12px 0;border:1px solid}
+.banner.warn{background:var(--red2);border-color:var(--red)}
+.banner.info{background:var(--navy2);border-color:var(--navy)}
+.step{font:600 13px Cinzel,serif;color:var(--mute);letter-spacing:.06em}
+details summary{cursor:pointer;font-weight:600;min-height:32px}
+.qr{display:flex;justify-content:center}.qr svg{width:180px;height:180px;background:#fff;padding:8px;border-radius:8px}
+.big-code{font:800 44px Cinzel,serif;letter-spacing:.25em;text-align:center}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:60;font-size:15px}
+.cnt{display:flex;align-items:center;gap:6px}.cnt button{min-height:36px;width:36px;padding:0}
+.cnt b{width:24px;text-align:center}
+.rl{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rl .d{font-size:14px;color:var(--mute)}
+hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+@media (prefers-reduced-motion:no-preference){.rolecard{animation:flip .4s ease}@keyframes flip{from{transform:rotateY(80deg);opacity:0}to{transform:none;opacity:1}}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>/*MQTT*/</script>
+<script>/*QR*/</script>
+<script>/*APP*/</script>
+</body>
+</html>
