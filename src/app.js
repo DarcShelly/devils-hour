@@ -159,10 +159,10 @@ function startGod(code, fresh) {
 
   /* ---- publishing ---- */
   function publicSnap() {
-    const inPlay = Object.keys(ROLES).filter(k => S.counts[k] > 0 && S.phase !== 'lobby' && S.phase !== 'setup');
+    const inPlay = S.phase === 'lobby' || S.phase === 'setup' ? [] : Object.keys(ROLES).filter(k => S.counts[k] > 0 || S.players.some(p => p.role === k || p.stolen === k));
     return { k: 'pub', v: S.v, now: Date.now(), code, phase: S.phase, night: S.night, day: S.day,
       players: S.players.map(p => ({ id: p.id, name: p.name, alive: p.alive })),
-      inPlay, counts: S.cfg.showCounts ? Object.fromEntries(inPlay.map(k => [k, ROLES[k].pair ? 2 : S.counts[k]])) : null,
+      inPlay, counts: S.cfg.showCounts ? Object.fromEntries(inPlay.map(k => [k, S.players.filter(p => p.role === k).length])) : null,
       timer: S.timer, ann: S.ann.slice(0, 12), nom: S.nom ? { by: S.nom.by, key: S.nom.key } : null,
       vote: S.vote && { c: S.vote.c, order: S.vote.order, idx: S.vote.idx, votes: S.vote.votes, mode: S.vote.mode, label: S.vote.label, done: S.vote.done, res: S.vote.res, key: S.vote.key, closed: !!S.vote.closed, nomBy: S.vote.nomBy || null },
       winner: S.winner };
@@ -388,7 +388,7 @@ function startGod(code, fresh) {
     const pend = S.pending.length;
     app.innerHTML = `<div class="hdr"><div class="cz">☩ God · ${esc(code)}</div><div class="row small"><span id="cdot" class="dot${conn ? ' on' : ''}"></span>${alive().length}/${S.players.length} alive</div></div>
       <div class="tabs">${['game', 'players', 'setup', 'log'].map(t => `<button class="${tab === t ? 'on' : ''}" data-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-      <div class="wrap">${tab === 'game' ? gameTab() : tab === 'players' ? playersTab() : tab === 'setup' ? setupTab() : logTab()}</div>`;
+      <div class="wrap">${tab === 'game' ? gameTab() : tab === 'players' ? playersTab() : tab === 'setup' ? setupTab() : logTab()}</div>${roleDialogHTML()}`;
     app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
     bind(); tick();
   }
@@ -505,12 +505,29 @@ function startGod(code, fresh) {
     return alerts() + `<div class="card"><h3>All players</h3><p class="small mute">Only you can see this. Kill anyone at any time.</p><ul class="list">${S.players.map(p => `<li class="${p.alive ? '' : 'dead'}">
       <div class="grow"><b class="nm">${esc(p.name)}</b> ${p.role ? `<span class="chip ${teamOf(p.role)}">${esc(label(p))}</span>` : ''} ${p.drunk ? '<span class="chip">Drunk</span>' : ''} ${(S.poisoned || []).includes(p.id) ? '<span class="chip">Poisoned</span>' : ''} ${p.alive ? '' : '<span class="chip">Dead</span>'}</div>
       <div class="row">${p.alive ? `<button class="sm red" data-kill="${p.id}">Kill</button>` : `<button class="sm ghost" data-revive="${p.id}">Revive</button>`}
-      ${p.role ? `<button class="sm ghost" data-drunk="${p.id}">${p.drunk ? 'Sober' : 'Drunk'}</button><select class="sm" style="width:auto;min-height:34px;padding:4px" data-chrole="${p.id}">${roleOpts(p.role)}</select>` : ''}</div></li>`).join('')}</ul></div>
+      ${p.role ? `<button class="sm ghost" data-drunk="${p.id}">${p.drunk ? 'Sober' : 'Drunk'}</button><button class="sm navy" data-rd="${p.id}">Change role</button>` : ''}</div></li>`).join('')}</ul></div>
       ${killDialog ? `<div class="ov"><div class="box"><h2>Kill ${esc(nm(killDialog))}?</h2><p>Reveal it to everyone now, or hold it until you tap Reveal.</p><div class="row" style="justify-content:center"><button data-kd="now">Kill & reveal now</button><button data-kd="later">Hold for reveal</button><button data-kd="cancel" style="background:transparent;color:#f2ead9">Cancel</button></div></div></div>` : ''}`;
   }
-  let killDialog = null;
+  let killDialog = null, roleDialog = null;
+  function roleDialogHTML() {
+    if (!roleDialog) return '';
+    const p = P(roleDialog);
+    const opts = GROUPS.map(([g, t]) => `<optgroup label="${t}">${Object.keys(ROLES).filter(k => ROLES[k].g === g).map(k => `<option value="${k}" ${k === p.role ? 'selected' : ''}>${esc(ROLES[k].n)}${S.players.some(q => q.role === k && q.id !== p.id) ? ' (in play)' : ''}</option>`).join('')}</optgroup>`).join('');
+    return `<div class="ov"><div class="box" style="text-align:left"><h2 style="font-size:26px">Change ${esc(p.name)}'s role</h2><p style="opacity:.8">Now: ${esc(label(p))}</p>
+      <label for="rdSel" style="color:#cfc4b2">New role</label><select id="rdSel" data-fresh="1">${opts}</select>
+      <label style="color:#f2ead9;font-size:16px;margin:14px 0"><input type="checkbox" id="rdNote" data-fresh="1" checked style="width:22px;min-height:22px;vertical-align:middle"> Alert ${esc(p.name)} that their role changed</label>
+      <p class="small" style="opacity:.7">Either way, their role card shows the new role the next time they tap Show my role. Teammates and the night order update by themselves.</p>
+      <div class="row"><button class="grow" data-rdsave="1">Save</button><button data-rdcancel="1" style="background:transparent;color:#f2ead9">Cancel</button></div></div></div>`;
+  }
+  function setRole(p, k, tell) {
+    const old = label(p); p.role = k; p.ri = null;
+    if (ROLES[k].num) { const hs = S.players.filter(q => q.role === k); hs.forEach((q, i) => q.ri = hs.length > 1 ? i + 1 : null); }
+    if (tell) notify(p, 'role', 'God has changed your role. Tap “Show my role” when no one is looking.');
+    log(p.name + ': ' + old + ' → ' + label(p) + (tell ? '' : ' (silently)'));
+    checkWin(); commit();
+  }
   function setupTab() {
-    if (!['lobby', 'setup', 'roles'].includes(S.phase) && !S.winner) return `<div class="card"><p>Roles are locked while a game is running.</p><button class="ghost" data-a="endGame">End this game & return to setup</button></div>`;
+    if (!['lobby', 'setup', 'roles'].includes(S.phase) && !S.winner) return `<div class="card"><h2>Change roles mid-game</h2><p class="small mute">Give any player a new role. Players' “Roles in play” list, teammates and your night steps update to match.</p><ul class="list">${S.players.map(p => `<li class="${p.alive ? '' : 'dead'}"><span class="grow nm">${esc(p.name)}</span><span class="chip ${teamOf(p.role)}">${esc(label(p))}</span><button class="sm navy" data-rd="${p.id}">Change</button></li>`).join('')}</ul></div><div class="card"><button class="ghost" data-a="endGame">End this game & return to setup</button></div>`;
     const tot = totalRoles(), n = S.players.length, ev = Object.keys(ROLES).filter(k => ROLES[k].team === 'evil').reduce((a, k) => a + (S.counts[k] || 0), 0);
     const ctl = k => { const R = ROLES[k], c = S.counts[k] || 0; return R.multi ? `<div class="cnt"><button class="ghost" data-cnt="${k}" data-d="-1">−</button><b>${c}</b><button class="ghost" data-cnt="${k}" data-d="1">+</button></div>` : `<input type="checkbox" style="width:24px;min-height:24px" data-tog="${k}" ${c ? 'checked' : ''}>`; };
     return `<div class="card"><h2>Choose roles</h2><p class="small">Players <b>${n}</b> · Roles <b class="${tot === n ? 'good' : 'evil'}">${tot}</b> · Good ${tot - ev} · Evil ${ev}</p>
@@ -540,6 +557,9 @@ function startGod(code, fresh) {
     q('[data-gv]', e => castVote(S.vote.order[S.vote.idx], e.dataset.gv));
     q('[data-exec]', e => { S.pending.push({ id: e.dataset.exec, why: 'Executed by the village', ctx: 'vote' }); S.vote.closed = true; log(nm(e.dataset.exec) + ' sentenced by the village'); commit(); });
     q('[data-kill]', e => { killDialog = e.dataset.kill; render(); });
+    q('[data-rd]', e => { roleDialog = e.dataset.rd; render(); });
+    q('[data-rdcancel]', () => { roleDialog = null; render(); });
+    q('[data-rdsave]', () => { const p = P(roleDialog), k = $('#rdSel').value, tell = $('#rdNote').checked; roleDialog = null; if (p && k && k !== p.role) setRole(p, k, tell); else render(); });
     q('[data-kd]', e => { const id = killDialog; killDialog = null; if (e.dataset.kd === 'cancel') return render(); S.pending.push({ id, why: 'Killed by God', ctx: 'god' }); if (e.dataset.kd === 'now') revealPending(); else commit(); });
     q('[data-revive]', e => { const p = P(e.dataset.revive); p.alive = true; notify(p, 'role', 'God has brought you back into the game.'); log(p.name + ' revived by God'); announce(p.name + ' is back in the game.'); checkWin(); commit(); });
     q('[data-drunk]', e => { const p = P(e.dataset.drunk); p.drunk = !p.drunk; log(p.name + (p.drunk ? ' marked Drunk' : ' sobered')); commit(); });
@@ -551,7 +571,6 @@ function startGod(code, fresh) {
     q('[data-keep]', e => { const pr = S.prompts.find(x => x.t === 'bomb'); const id = e.dataset.keep; if (pr.keep.includes(id)) pr.keep = pr.keep.filter(x => x !== id); else { pr.keep.push(id); if (pr.keep.length > 4) pr.keep.shift(); } commit(); });
     q('[data-bomb]', e => { const pr = S.prompts.find(x => x.id === e.dataset.bomb); S.prompts = S.prompts.filter(x => x !== pr); const died = kill(alive().filter(p => !pr.keep.includes(p.id)).map(p => ({ id: p.id, why: 'Suicide Bomber blast' })), 'blast'); announce('💥 The blast killed ' + (died.map(p => p.name).join(', ') || 'no one') + '.'); checkWin(); commit(); });
     q('[data-chatdone]', e => { S.chats = S.chats.filter(c => c.id !== e.dataset.chatdone); commit(); });
-    app.querySelectorAll('[data-chrole]').forEach(e => e.onchange = () => { const p = P(e.dataset.chrole); p.role = e.value; notify(p, 'role', 'Your role has changed. Tap “Show my role” to see it.'); log(p.name + ' role set to ' + ROLES[e.value].n + ' by God'); checkWin(); commit(); });
     const ad = $('#addD'); if (ad) ad.onchange = () => { if (ad.value) { S.res.deaths.push({ id: ad.value, why: 'Added by God', on: true }); commit(); } };
     const sg = $('#sng'); if (sg) sg.onchange = () => { const k = 'sniper'; S.act[k] = S.act[k] || { t: [] }; S.act[k].g = sg.value; commit(); };
     const nt = $('#nt'); if (nt) nt.oninput = () => { const k = steps()[S.step]; S.act[k] = S.act[k] || { t: [] }; S.act[k].note = nt.value; LS.set(KEY, S); };
