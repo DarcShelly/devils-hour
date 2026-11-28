@@ -2411,7 +2411,7 @@ const ROLES = {
   bookkeeper:{ n: 'Book Keeper', team: 'good', g: 'first', d: 'ST points to two players; exactly one of them is evil.' },
   watcher:   { n: 'The Watcher', team: 'good', g: 'town', d: 'Receives one piece of information from the ST every night.' },
   alchemist: { n: 'Alchemist', team: 'good', g: 'town', d: 'Chooses 2 players nightly; ST nods if the Poisoner is there.' },
-  detective: { n: 'Detective', team: 'good', g: 'town', pair: true, d: 'Detective 1 & 2 investigate together. If they find Mafia, that Mafia dies next day.' },
+  detective: { n: 'Detective', team: 'good', g: 'town', multi: 2, num: true, d: 'Investigates one player nightly (two Detectives investigate together). If they find Mafia, that Mafia dies next day.' },
   craftsman: { n: 'Craftsman', team: 'good', g: 'town', d: 'Once per game during the day: ask the ST a Yes/No question.' },
   seeker:    { n: 'Seeker', team: 'good', g: 'town', d: 'Once per game at night: learns the identity of two players.' },
   sailor:    { n: 'Sailor', team: 'good', g: 'town', d: "Learns the number of evil players among last day's nominations." },
@@ -2444,9 +2444,10 @@ function Net(onMsg, onStatus) {
   };
   if (LOCAL) {
     const bc = new BroadcastChannel(PREFIX);
-    bc.onmessage = e => { if (subs.has(e.data.topic)) handle(e.data.topic, e.data.raw); };
     setTimeout(() => onStatus(1), 30);
-    return { sub(t) { subs.add(t); }, pub(t, o) { o._i = rid(10); bc.postMessage({ topic: t, raw: JSON.stringify(o) }); } };
+    const ret = {};
+    bc.onmessage = e => { if (e.data.req) { if (ret[e.data.req]) bc.postMessage({ topic: e.data.req, raw: ret[e.data.req] }); return; } if (e.data.retain) { if (e.data.raw) ret[e.data.topic] = e.data.raw; else delete ret[e.data.topic]; } if (subs.has(e.data.topic) && e.data.raw) handle(e.data.topic, e.data.raw); };
+    return { sub(t) { subs.add(t); bc.postMessage({ req: t }); }, pub(t, o, r) { o._i = rid(10); const raw = JSON.stringify(o); if (r) ret[t] = raw; bc.postMessage({ topic: t, raw, retain: !!r }); }, clear(t) { delete ret[t]; bc.postMessage({ topic: t, raw: '', retain: true }); }, end() { bc.close(); } };
   }
   const cl = [], up = [];
   const stat = () => onStatus(up.filter(Boolean).length);
@@ -2461,9 +2462,11 @@ function Net(onMsg, onStatus) {
   return {
     sub(t) { subs.add(t); cl.forEach(c => c.connected && c.subscribe(t, { qos: 1 })); },
     pub(t, o, retain) { o._i = rid(10); const raw = JSON.stringify(o); cl.forEach(c => { if (c.connected) c.publish(t, raw, { qos: 1, retain: !!retain }); }); },
+    clear(t) { cl.forEach(c => { if (c.connected) c.publish(t, '', { qos: 1, retain: true }); }); },
+    end() { cl.forEach(c => { try { c.end(true); } catch (e) {} }); },
   };
 }
-const topics = code => { const b = PREFIX + '/' + code.toUpperCase(); return { pub: b + '/pub', up: b + '/up', priv: pid => b + '/p/' + pid }; };
+const topics = code => { const b = PREFIX + '/' + code.toUpperCase(); return { pub: b + '/pub', up: b + '/up', priv: pid => b + '/p/' + pid, xfer: tk => b + '/x/' + tk }; };
 
 /* ================= shared render helpers ================= */
 const app = $('#app');
@@ -2496,13 +2499,34 @@ function home() {
     <div class="card"><h2>Host as God</h2><p class="mute small">Create a room, let players join with the code, assign roles and run the night.</p>
       <button class="big red" id="hostB">Create a room</button>
       ${lastG ? `<p class="small center">Resume <a href="#" id="resumeG">room ${esc(lastG)}</a> as God</p>` : ''}
-    </div></div>`;
+    </div>
+    <div class="card"><details id="tkD"><summary>Take over as God</summary><p class="small mute">The current God creates a handover code in their Log tab.</p>
+      <label for="tc">Room code</label><input id="tc" class="code" maxlength="5" autocomplete="off" placeholder="CODE">
+      <label for="tk">Handover code</label><input id="tk" class="code" maxlength="6" autocomplete="off" placeholder="CODE">
+      <div style="height:12px"></div><button class="big navy" id="tkB">Take over</button></details></div></div>`;
   $('#joinB').onclick = () => {
     const code = $('#jc').value.trim().toUpperCase(), name = $('#jn').value.trim();
     if (code.length < 4) return toast('Enter the room code'); if (!name) return toast('Enter your name');
     LS.set('dh_name', name); startPlayer(code, name);
   };
   $('#hostB').onclick = () => { const code = Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join(''); startGod(code, true); };
+  $('#tkB').onclick = () => {
+    const code = $('#tc').value.trim().toUpperCase(), tk = $('#tk').value.trim().toUpperCase();
+    if (code.length < 4 || tk.length < 6) return toast('Enter both codes');
+    const T = topics(code); $('#tkB').disabled = true; $('#tkB').textContent = 'Connecting…';
+    let done = false;
+    const net = Net((topic, m) => {
+      if (done || topic !== T.xfer(tk) || m.k !== 'xfer' || !m.state) return;
+      done = true; const S = m.state; S.v = (S.v || 0) + 1000; S.xfer = null;
+      S.log.unshift({ t: 'God role handed over to this phone', at: Date.now(), ph: S.day ? 'Day ' + S.day : 'Setup' });
+      LS.set('dh_god_' + code, S);
+      let n = 0; const iv = setInterval(() => { net.pub(T.up, { t: 'takeover', tk }); if (++n > 4) { clearInterval(iv); net.end(); } }, 800);
+      net.pub(T.up, { t: 'takeover', tk });
+      startGod(code, false); toast('You are now God');
+    }, () => {});
+    net.sub(T.xfer(tk));
+    setTimeout(() => { if (!done) { $('#tkB').disabled = false; $('#tkB').textContent = 'Take over'; toast('No handover found — check both codes and that the old God phone is open'); } }, 15000);
+  };
   const rg = $('#resumeG'); if (rg) rg.onclick = e => { e.preventDefault(); startGod(lastG, false); };
   const rp = $('#rejoinP'); if (rp) rp.onclick = e => { e.preventDefault(); startPlayer(lastP.code, lastP.name); };
   if (pre && LS.get('dh_name')) $('#joinB').focus();
@@ -2545,20 +2569,24 @@ function startGod(code, fresh) {
     return { k: 'priv', v: S.v, id: p.id, name: p.name, role: p.role || null, ri: p.ri || null, stolen: p.stolen || null, alive: p.alive,
       mates: mates.map(q => ({ name: q.name, role: label(q), alive: q.alive })), notes: p.notes || [], deal: S.deal || 0 };
   }
+  let retired = false;
   function publish(force) {
+    if (retired) return;
     clearTimeout(pubT);
     pubT = setTimeout(() => {
       S.v++; LS.set(KEY, S);
       const ps = publicSnap(), pj = JSON.stringify({ ...ps, v: 0, now: 0 });
       if (force || pubCache.pub !== pj) { net.pub(T.pub, ps, true); pubCache.pub = pj; }
       for (const p of S.players) { const s = privSnap(p), j = JSON.stringify({ ...s, v: 0 }); if (force || pubCache[p.id] !== j) { net.pub(T.priv(p.id), s, true); pubCache[p.id] = j; } }
+      if (S.xfer) net.pub(T.xfer(S.xfer), { k: 'xfer', state: S }, true);
     }, force ? 0 : 120);
   }
-  const commit = () => { LS.set(KEY, S); publish(); render(); };
+  const commit = () => { if (retired) return; LS.set(KEY, S); publish(); render(); };
 
   /* ---- incoming ---- */
   function onMsg(topic, m) {
-    if (topic !== T.up) return;
+    if (topic !== T.up || retired) return;
+    if (m.t === 'takeover' && S.xfer && m.tk === S.xfer) { retire(); return; }
     const p = P(m.pid);
     if (m.t === 'join') {
       if (p) { if (m.name && p.name !== m.name && (S.phase === 'lobby' || S.phase === 'setup')) { p.name = uniqueName(m.name, p.id); commit(); } else publish(true); return; }
@@ -2577,11 +2605,17 @@ function startGod(code, fresh) {
   setInterval(() => publish(true), 6000);
   setInterval(tick, 500);
 
+  function retire() {
+    retired = true; net.clear(T.xfer(S.xfer)); LS.del(KEY); if (LS.get('dh_last_god') === code) LS.del('dh_last_god');
+    setTimeout(() => net.end(), 1500);
+    document.body.className = '';
+    app.innerHTML = `<div class="wrap"><div style="height:30px"></div><div class="card center"><h2>God role handed over</h2><p class="mute">The new God is now running room ${esc(code)}. This phone no longer controls the game.</p><button class="big" onclick="location.href=location.pathname">Home</button></div></div>`;
+  }
   /* ---- setup ---- */
   const totalRoles = () => Object.keys(ROLES).reduce((a, k) => a + (ROLES[k].pair ? (S.counts[k] ? 2 : 0) : (S.counts[k] || 0)), 0);
   function deal() {
     const list = [];
-    for (const k in ROLES) { const c = S.counts[k] || 0; if (!c) continue; if (ROLES[k].pair) list.push({ k, ri: 1 }, { k, ri: 2 }); else for (let i = 0; i < c; i++) list.push({ k }); }
+    for (const k in ROLES) { const c = S.counts[k] || 0; if (!c) continue; if (ROLES[k].pair) list.push({ k, ri: 1 }, { k, ri: 2 }); else for (let i = 0; i < c; i++) list.push(ROLES[k].num && c > 1 ? { k, ri: i + 1 } : { k }); }
     if (list.length !== S.players.length) return toast('Roles (' + list.length + ') must equal players (' + S.players.length + ')');
     if (!S.counts.mafia) return toast('Add at least 1 Mafia');
     const sh = shuffle(list);
@@ -2884,6 +2918,7 @@ function startGod(code, fresh) {
   }
   function logTab() {
     return `<div class="card"><h3>Game log</h3><ul class="list small">${S.log.map(l => `<li><span class="mute" style="width:64px">${esc(l.ph)}</span><span class="grow">${esc(l.t)}</span></li>`).join('') || '<li class="mute">Nothing yet</li>'}</ul></div>
+      <div class="card"><h3>Hand over the God role</h3>${S.xfer ? `<p class="small">On the new God's phone, open this site, tap <b>Take over as God</b> and enter:</p><div class="row" style="justify-content:center;gap:24px"><div class="center"><div class="step">ROOM</div><div class="big-code" style="font-size:30px">${esc(code)}</div></div><div class="center"><div class="step">HANDOVER CODE</div><div class="big-code" style="font-size:30px">${esc(S.xfer)}</div></div></div><p class="small mute center">This phone stops being God as soon as they take over. Keep it open until then.</p><button class="ghost" data-a="xferCancel">Cancel handover</button>` : `<p class="small mute">Pass hosting to another phone mid-game. Everything carries over: roles, deaths, votes, the log.</p><button class="navy" data-a="xfer">Create handover code</button>`}</div>
       <div class="card"><button class="ghost" data-a="endGame">End game & return to setup</button> <button class="ghost" data-a="leave">Leave (home)</button></div>`;
   }
 
@@ -2960,6 +2995,8 @@ function startGod(code, fresh) {
       case 'evilLeft': announce('God reveals: ' + alive().filter(p => teamOf(p.role) === 'evil').length + ' evil players remain.'); commit(); break;
       case 'ann': { const t = $('#annT').value.trim(); if (!t) return; announce(t); $('#annT').value = ''; commit(); toast('Sent'); break; }
       case 'whistle': { const t = P($('#wbT').value), w = holders('whistle')[0]; if (!t || !w) return toast('Choose a target'); if (impairedDay(w)) { log('Whistle Blower power failed (impaired) on ' + t.name); toast('Impaired — nothing happens'); return; } const evil = teamOf(t.role) === 'evil'; S.pending.push(evil ? { id: t.id, why: 'Whistle Blower exposed them', ctx: 'god' } : { id: w.id, why: 'Whistle Blower accused a good player', ctx: 'god' }); log('Whistle Blower ' + w.name + ' accused ' + t.name + (evil ? ' (evil)' : ' (good)')); announce('The Whistle Blower has accused ' + t.name + '!'); commit(); break; }
+      case 'xfer': S.xfer = Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join(''); log('Handover code created'); commit(); break;
+      case 'xferCancel': net.clear(T.xfer(S.xfer)); S.xfer = null; commit(); break;
       case 'craft': S.used.craftsman = true; commit(); break;
     }
   }
